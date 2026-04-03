@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>CISRA V3 - Martínez Flores</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;900&family=JetBrains+Mono:wght@400;700&display=swap');
+        
+        :root {
+            --neon-blue: #00d2ff;
+            --deep-blue: #004e92;
+            --core-glow: rgba(0, 210, 255, 0.3);
+        }
+
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: #050505;
+            color: #e2e8f0;
+            overscroll-behavior: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 28px;
+        }
+
+        .nav-active {
+            color: var(--neon-blue) !important;
+            filter: drop-shadow(0 0 8px var(--neon-blue));
+        }
+
+        .cherenkov-glow {
+            box-shadow: 0 0 40px var(--core-glow);
+        }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.5; }
+            100% { transform: scale(1.5); opacity: 0; }
+        }
+
+        .status-dot {
+            width: 8px; height: 8px;
+            background: #10b981;
+            border-radius: 50%;
+            position: relative;
+        }
+        .status-dot::after {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border: 2px solid #10b981;
+            border-radius: 50%;
+            animation: pulse-ring 1.5s infinite;
+        }
+
+        #map {
+            height: 400px;
+            width: 100%;
+            border-radius: 28px;
+            filter: grayscale(1) invert(0.9) brightness(0.8) contrast(1.2);
+            background: #000;
+        }
+
+        .mono { font-family: 'JetBrains Mono', monospace; }
+
+        .isotope-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+        }
+        .isotope-card {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .isotope-card:active {
+            transform: scale(0.95);
+            background: rgba(0, 210, 255, 0.1);
+        }
+        .isotope-card.selected {
+            border-color: var(--neon-blue);
+            background: rgba(0, 210, 255, 0.05);
+        }
+
+        .leaflet-popup-content-wrapper {
+            background: #0a0a0a !important;
+            color: white !important;
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px !important;
+            padding: 5px;
+        }
+        .leaflet-popup-tip {
+            background: #0a0a0a !important;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <nav class="px-6 pt-8 pb-4 flex justify-between items-center z-50">
+        <div>
+            <div class="flex items-center gap-2">
+                <div class="status-dot"></div>
+                <span class="text-[10px] font-black uppercase tracking-[0.3em] text-blue-400">Sistema Activo</span>
+            </div>
+            <h1 class="text-2xl font-black italic tracking-tighter">CISRA<span class="text-white/30">.v3</span></h1>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="toggleAIChat()" class="w-12 h-12 glass-panel flex items-center justify-center text-blue-400 border-blue-500/20">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+            </button>
+        </div>
+    </nav>
+
+    <main id="main-scroll" class="flex-1 overflow-y-auto px-5 pb-32">
+        
+        <section id="tab-fision" class="tab-content space-y-6">
+            <div class="relative group">
+                <canvas id="fissionCanvas" class="w-full h-[420px] rounded-[40px] glass-panel cherenkov-glow"></canvas>
+                
+                <div class="absolute top-6 left-6 right-6 flex justify-between pointer-events-none">
+                    <div class="glass-panel px-4 py-2 flex flex-col">
+                        <span class="text-[9px] uppercase font-bold text-white/40">Potencia de Salida</span>
+                        <span id="powerDisplay" class="mono text-lg font-bold text-blue-400">0.0 GW</span>
+                    </div>
+                    <div class="glass-panel px-4 py-2 flex flex-col items-end">
+                        <span class="text-[9px] uppercase font-bold text-white/40">Temp. del Núcleo</span>
+                        <span id="tempDisplay" class="mono text-lg font-bold text-orange-400">285°C</span>
+                    </div>
+                </div>
+
+                <div class="absolute bottom-8 left-1/2 -translate-x-1/2 w-full px-10">
+                    <button onclick="resetFission()" class="w-full py-4 glass-panel border-white/10 text-[10px] font-black uppercase tracking-[0.2em] active:scale-95 transition-all">
+                        Reiniciar Matriz de Combustible
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+                <div class="glass-panel p-4" onclick="askGemini('¿Cómo funciona el boro como moderador?')">
+                    <i class="fa-solid fa-shield-halved text-blue-400 mb-2"></i>
+                    <p class="text-[10px] font-bold uppercase text-white/40">Seguridad</p>
+                    <p class="text-xs font-semibold">Barras de Control</p>
+                </div>
+                <div class="glass-panel p-4" onclick="askGemini('Explica la masa crítica')">
+                    <i class="fa-solid fa-burst text-orange-400 mb-2"></i>
+                    <p class="text-[10px] font-bold uppercase text-white/40">Física</p>
+                    <p class="text-xs font-semibold">Masa Crítica</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="tab-mapa" class="tab-content hidden space-y-6">
+            <div class="glass-panel p-6">
+                <h3 class="text-xl font-black mb-2 italic">ESTRUCTURA GLOBAL</h3>
+                <p class="text-sm text-white/50 leading-relaxed">Red mundial de reactores gestionada por CISRA.</p>
+                <div class="flex gap-4 mt-4">
+                    <div class="flex items-center gap-2">
+                        <div class="w-3 h-3 rounded-full bg-blue-400"></div>
+                        <span class="text-[9px] font-bold uppercase text-white/40">Yacimientos</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <div class="w-2 h-2 rounded-full bg-orange-600"></div>
+                        <span class="text-[9px] font-bold uppercase text-white/40">Centrales</span>
+                    </div>
+                </div>
+            </div>
+            <div id="map" class="shadow-2xl border border-white/10"></div>
+        </section>
+
+        <section id="tab-ar" class="tab-content hidden space-y-6">
+            <div class="glass-panel p-6">
+                <h3 class="text-xl font-black mb-1 italic">NÚCLEOS CRÍTICOS</h3>
+                <p class="text-[10px] font-bold text-blue-400 uppercase tracking-widest">Base de datos Radioisotópica</p>
+            </div>
+
+            <div class="isotope-grid">
+                <div onclick="selectIsotope('U-235')" class="isotope-card glass-panel p-4 flex flex-col items-center text-center border-l-4 border-l-blue-500" id="card-U-235">
+                    <span class="text-2xl font-black italic mb-1">U</span>
+                    <span class="text-[10px] font-bold text-white/40">235</span>
+                    <span class="text-[9px] uppercase mt-2 font-black text-blue-400/80 tracking-tighter">Uranio</span>
+                </div>
+                <div onclick="selectIsotope('Pu-239')" class="isotope-card glass-panel p-4 flex flex-col items-center text-center border-l-4 border-l-orange-500" id="card-Pu-239">
+                    <span class="text-2xl font-black italic mb-1">Pu</span>
+                    <span class="text-[10px] font-bold text-white/40">239</span>
+                    <span class="text-[9px] uppercase mt-2 font-black text-orange-400/80 tracking-tighter">Plutonio</span>
+                </div>
+                <div onclick="selectIsotope('Th-232')" class="isotope-card glass-panel p-4 flex flex-col items-center text-center border-l-4 border-l-green-500" id="card-Th-232">
+                    <span class="text-2xl font-black italic mb-1">Th</span>
+                    <span class="text-[10px] font-bold text-white/40">232</span>
+                    <span class="text-[9px] uppercase mt-2 font-black text-green-400/80 tracking-tighter">Torio</span>
+                </div>
+                <div onclick="selectIsotope('Po-210')" class="isotope-card glass-panel p-4 flex flex-col items-center text-center border-l-4 border-l-yellow-500" id="card-Po-210">
+                    <span class="text-2xl font-black italic mb-1">Po</span>
+                    <span class="text-[10px] font-bold text-white/40">210</span>
+                    <span class="text-[9px] uppercase mt-2 font-black text-yellow-400/80 tracking-tighter">Polonio</span>
+                </div>
+            </div>
+
+            <div id="isotopeDetails" class="glass-panel p-6 space-y-4 hidden">
+                <h4 id="detName" class="text-2xl font-black italic">Uranio-235</h4>
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="bg-white/5 p-3 rounded-2xl">
+                        <p class="text-[9px] font-black uppercase text-white/30">Vida Media</p>
+                        <p id="detLife" class="text-sm font-bold mono">703.8 M años</p>
+                    </div>
+                    <div class="bg-white/5 p-3 rounded-2xl">
+                        <p class="text-[9px] font-black uppercase text-white/30">Radiación</p>
+                        <p id="detEmit" class="text-sm font-bold mono">Alfa (α)</p>
+                    </div>
+                </div>
+                <button onclick="askGeminiAboutIsotope()" class="w-full py-3 bg-blue-600/20 border border-blue-500/30 rounded-2xl text-[10px] font-black uppercase tracking-widest">
+                    Consultar IA Táctica
+                </button>
+            </div>
+        </section>
+
+        <section id="tab-calc" class="tab-content hidden space-y-4">
+            <div class="glass-panel p-8 text-center space-y-8">
+                <h2 class="text-sm font-black text-blue-400 uppercase tracking-[0.4em]">Densidad Energética</h2>
+                <div class="flex items-center justify-between gap-4">
+                    <button onclick="adj(-1)" class="w-12 h-12 glass-panel rounded-full text-xl">-</button>
+                    <div class="flex flex-col">
+                        <span id="massVal" class="text-8xl font-black italic">1</span>
+                        <span class="text-[10px] font-bold text-white/30 uppercase">Gramo de U-235</span>
+                    </div>
+                    <button onclick="adj(1)" class="w-12 h-12 glass-panel rounded-full text-xl">+</button>
+                </div>
+            </div>
+            <div class="glass-panel p-5 flex items-center justify-between border-r-4 border-blue-500">
+                <div>
+                    <p class="text-[10px] font-black text-white/40 uppercase">Equivalente Carbón</p>
+                    <p id="eqCarbon" class="text-xl font-bold">~3.0 Toneladas</p>
+                </div>
+                <i class="fa-solid fa-train text-2xl text-white/10"></i>
+            </div>
+        </section>
+
+    </main>
+
+    <nav class="fixed bottom-0 left-0 right-0 h-24 glass-panel rounded-t-[40px] border-x-0 border-b-0 flex items-center justify-around px-4 z-[100]">
+        <button onclick="nav('fision')" id="btn-fision" class="flex flex-col items-center gap-1 nav-active">
+            <i class="fa-solid fa-atom text-xl"></i>
+            <span class="text-[9px] font-black uppercase">Fisión</span>
+        </button>
+        <button onclick="nav('mapa')" id="btn-mapa" class="flex flex-col items-center gap-1 text-white/30">
+            <i class="fa-solid fa-earth-americas text-xl"></i>
+            <span class="text-[9px] font-black uppercase">Mapa</span>
+        </button>
+        <button onclick="nav('ar')" id="btn-ar" class="flex flex-col items-center gap-1 text-white/30">
+            <i class="fa-solid fa-table-cells text-xl"></i>
+            <span class="text-[9px] font-black uppercase">Isótopos</span>
+        </button>
+        <button onclick="nav('calc')" id="btn-calc" class="flex flex-col items-center gap-1 text-white/30">
+            <i class="fa-solid fa-chart-simple text-xl"></i>
+            <span class="text-[9px] font-black uppercase">Datos</span>
+        </button>
+    </nav>
+
+    <div id="aiModal" class="hidden fixed inset-0 z-[200] flex items-end justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="w-full max-w-lg glass-panel h-[70vh] flex flex-col overflow-hidden">
+            <div class="p-6 border-b border-white/5 flex justify-between items-center bg-white/5">
+                <span class="font-black text-sm tracking-widest">CISRA INTELIGENCIA V3</span>
+                <button onclick="toggleAIChat(false)" class="text-white/40"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="chatHistory" class="flex-1 overflow-y-auto p-6 space-y-4 text-[11px]">
+                <div class="bg-blue-500/10 p-4 rounded-2xl border border-blue-500/20 italic">
+                    Acceso Autorizado: Martínez Flores Santiago. Sistema en línea.
+                </div>
+            </div>
+            <div class="p-4 bg-black/40 flex gap-2">
+                <input id="chatInput" type="text" class="flex-1 bg-white/5 border border-white/10 rounded-2xl px-5 py-3 outline-none" placeholder="Consulta táctica..." onkeypress="if(event.key==='Enter') sendChat()">
+                <button onclick="sendChat()" class="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center"><i class="fa-solid fa-paper-plane"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // --- CONFIGURACIÓN DE NÚCLEO (API KEY INTEGRADA) ---
+        const apiKey = "AIzaSyD2d2SZ-RHoEhzF7271s80O3yUpKLXohqk";
+
+        let map, atoms = [], particles = [], fissions = 0, power = 0;
+        const canvas = document.getElementById('fissionCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function nav(id) {
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
+            document.querySelectorAll('nav button').forEach(b => b.classList.remove('nav-active', 'text-white/30'));
+            document.querySelectorAll('nav button').forEach(b => b.classList.add('text-white/30'));
+            document.getElementById('tab-' + id).classList.remove('hidden');
+            document.getElementById('btn-' + id).classList.add('nav-active');
+            document.getElementById('btn-' + id).classList.remove('text-white/30');
+            if(id === 'mapa') initMap();
+        }
+
+        function initFission() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            atoms = []; particles = []; power = 0;
+            for(let i=0; i<8; i++) {
+                for(let j=0; j<5; j++) {
+                    atoms.push({ x: (canvas.width/6)*(j+1), y: (canvas.height/9)*(i+1), alive: true, pulse: Math.random()*Math.PI });
+                }
+            }
+            render();
+        }
+
+        function render() {
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0,0, canvas.width, canvas.height);
+            atoms.forEach(a => {
+                if(!a.alive) return;
+                a.pulse += 0.05;
+                const s = 10 + Math.sin(a.pulse)*2;
+                const g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, s);
+                g.addColorStop(0, '#fff'); g.addColorStop(0.2, '#00d2ff'); g.addColorStop(1, 'transparent');
+                ctx.fillStyle = g; ctx.beginPath(); ctx.arc(a.x, a.y, s, 0, Math.PI*2); ctx.fill();
+            });
+
+            for(let i=particles.length-1; i>=0; i--) {
+                const p = particles[i];
+                p.x += p.vx; p.y += p.vy; p.life--;
+                ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI*2); ctx.fill();
+                atoms.forEach(a => {
+                    if(a.alive && Math.hypot(p.x-a.x, p.y-a.y) < 15) {
+                        a.alive = false; power += 0.2;
+                        for(let k=0; k<3; k++) {
+                            const ang = Math.random()*Math.PI*2;
+                            particles.push({x:a.x, y:a.y, vx:Math.cos(ang)*3, vy:Math.sin(ang)*3, life:60});
+                        }
+                    }
+                });
+                if(p.life <= 0) particles.splice(i, 1);
+            }
+            document.getElementById('powerDisplay').innerText = power.toFixed(1) + " GW";
+            document.getElementById('tempDisplay').innerText = (285 + power*15).toFixed(0) + "°C";
+            requestAnimationFrame(render);
+        }
+
+        canvas.onclick = (e) => {
+            const r = canvas.getBoundingClientRect();
+            particles.push({x: e.clientX-r.left, y: e.clientY-r.top, vx: 0, vy: -5, life: 100});
+        };
+
+        function resetFission() { initFission(); }
+
+        function initMap() {
+            if(map) return;
+            map = L.map('map', { zoomControl: false, attributionControl: false }).setView([20, -10], 2);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+            const plants = [
+                {lat: 19.7, lng: -96.4, name: "Laguna Verde (MX)"},
+                {lat: 44.3, lng: -81.5, name: "Bruce (CA)"}
+            ];
+            plants.forEach(p => {
+                L.circleMarker([p.lat, p.lng], { color: '#00d2ff', radius: 5 }).addTo(map).bindPopup(p.name);
+            });
+        }
+
+        const isotopeData = {
+            'U-235': { name: 'Uranio-235', life: '703.8 M años', emit: 'Alfa (α)', color: '#00d2ff' },
+            'Pu-239': { name: 'Plutonio-239', life: '24,110 años', emit: 'Alfa (α)', color: '#f97316' },
+            'Th-232': { name: 'Torio-232', life: '14.05 B años', emit: 'Alfa (α)', color: '#22c55e' },
+            'Po-210': { name: 'Polonio-210', life: '138 días', emit: 'Alfa (α)', color: '#eab308' }
+        };
+
+        let currentSelectedIsotope = '';
+        function selectIsotope(id) {
+            currentSelectedIsotope = id;
+            document.querySelectorAll('.isotope-card').forEach(c => c.classList.remove('selected'));
+            document.getElementById('card-' + id).classList.add('selected');
+            const data = isotopeData[id];
+            document.getElementById('detName').innerText = data.name;
+            document.getElementById('detLife').innerText = data.life;
+            document.getElementById('detEmit').innerText = data.emit;
+            document.getElementById('detName').style.color = data.color;
+            document.getElementById('isotopeDetails').classList.remove('hidden');
+        }
+
+        function toggleAIChat(s = true) { document.getElementById('aiModal').classList.toggle('hidden', !s); }
+
+        async function askGemini(q) {
+            toggleAIChat(true);
+            const hist = document.getElementById('chatHistory');
+            hist.innerHTML += `<div class="flex justify-end"><div class="bg-blue-600 p-3 rounded-2xl max-w-[80%]">${q}</div></div>`;
+            const loading = document.createElement('div');
+            loading.className = "text-blue-400 animate-pulse font-bold mt-2";
+            loading.innerText = "CISRA: ANALIZANDO NÚCLEO...";
+            hist.appendChild(loading);
+            hist.scrollTop = hist.scrollHeight;
+
+            try {
+                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        contents: [{ parts: [{ text: q }] }],
+                        systemInstruction: { parts: [{ text: "Eres CISRA V3, el sistema táctico nuclear de Santiago Martínez Flores. Responde de forma técnica, analítica y breve." }] }
+                    })
+                });
+                const data = await res.json();
+                loading.remove();
+                const reply = data.candidates[0].content.parts[0].text;
+                hist.innerHTML += `<div class="bg-white/5 p-4 rounded-2xl border border-white/10 mt-2">${reply}</div>`;
+                hist.scrollTop = hist.scrollHeight;
+            } catch(e) {
+                loading.innerText = "ERROR DE ENLACE.";
+            }
+        }
+
+        function askGeminiAboutIsotope() {
+            if(currentSelectedIsotope) askGemini(`Análisis técnico del isótopo ${isotopeData[currentSelectedIsotope].name}.`);
+        }
+
+        function sendChat() {
+            const i = document.getElementById('chatInput');
+            if(i.value) { askGemini(i.value); i.value = ""; }
+        }
+
+        let massVal = 1;
+        function adj(v) {
+            massVal = Math.max(1, massVal + v);
+            document.getElementById('massVal').innerText = massVal;
+            document.getElementById('eqCarbon').innerText = "~" + (massVal * 3).toFixed(1) + " Toneladas";
+        }
+
+        window.onload = initFission;
+    </script>
+</body>
+</html>
